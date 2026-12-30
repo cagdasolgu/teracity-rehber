@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https: http://localhost:* http://127.0.0.1:*; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>TeraCity İşlem Rehberi</title>
+<link rel="stylesheet" href="stil.css?v=1">
+</head>
+<body>
+<div id="giris"><p class="mut">Açılıyor…</p></div>
+<header id="ust" hidden>
+<h1>TeraCity İşlem Rehberi</h1>
+<button class="p ed" id="bImport">Menü ekle</button>
+<button class="ed" id="bIs">Onay ve bildirimler</button>
+<button class="yo" id="bUye">Kullanıcılar</button>
+<button class="ed" id="bSave">Yedek indir</button>
+<button class="ed" id="bLoad">Yedek aç</button>
+<button id="bYen">Yenile</button>
+<span id="ben"></span>
+<button id="bPar">Parola değiştir</button>
+<button id="bCik">Çıkış</button>
+<input type="file" id="file" accept=".json" hidden>
+</header>
+<main id="ana" hidden>
+<aside class="card">
+<label for="q" style="margin-top:0">Menü veya işlem ara</label>
+<input id="q" type="search" autocomplete="off">
+<label class="chk ed"><input type="checkbox" id="only"> Yalnız rehberi olmayanlar</label>
+<p class="mut" id="stat" style="margin:10px 0 0"></p>
+<nav id="tree" aria-label="Menü haritası"></nav>
+</aside>
+<section class="card" id="pane"></section>
+</main>
+<div id="toast" role="status" hidden></div>
+<script src="supabase.js"></script>
+<script src="config.js?v=1"></script>
+<script src="app.js?v=1"></script>
+</body>
+</html>
