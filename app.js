@@ -1,5 +1,5 @@
 "use strict";
-const SURUM="7";
+const SURUM="8";
 const $=id=>document.getElementById(id), AY=window.REHBER_AYAR||{};
 let db=null, BEN=null, RO=true, D={nodes:[],guides:[]}, UYE=[], BIL=[], GOR=[], sel=null, open=new Set(), kirli=false, sonYuk=0;
 
@@ -398,11 +398,15 @@ function showHizli(){ // menü yolu + rehber tek formda; olmayan menüler kendil
     await menuYaz(yoldanAgac([h]),null);await yukle();let l=D.nodes,n=null;for(const x of h){n=l.find(z=>z.name.toLocaleLowerCase("tr")===mask(x).toLocaleLowerCase("tr"));l=n.children}
     await q(db.from("rehber_rehberler").insert({menu_id:n.id,baslik:mask(a.value.trim()),adimlar:mask(c.value.trim()),sorunlar:mask(d.value.trim()),durum:dr}));
     kirli=false;sel=n.id;pathOf(sel).forEach(x=>open.add(x.id));await yenile();toast("Kaydedildi. İsterseniz şimdi ekran görüntüsünü ekleyin.")});
-  P(el("h2",{},"Hızlı rehber"),el("p",{className:"mut"},"Yalnız anlatacağınız işlemin menü yolunu yazın. Haritada olmayan menüler kendiliğinden eklenir."),
+  P(el("h2",{},"Hızlı rehber"),el("p",{className:"mut"},"Yalnız anlatacağınız işlemin menü yolunu yazın. Haritada olmayan menüler kendiliğinden eklenir. İşlem Kaydedici'den kopyaladıysanız Ctrl + V'ye basın, form dolar."),
     ...fld("hY","Menü yolu",y,"Menüleri > işaretiyle ayırın."),dl,...fld("hA","Personel ne yapmak istiyor?",a),...fld("hC","Adımlar",c,"Her satıra bir adım yazın. Menüye giriş adımları kendiliğinden eklenir."),...fld("hD","Sık karşılaşılan sorunlar (isteğe bağlı)",d),
     el("p",{className:"note"},"Ad, adres, sicil no, T.C. kimlik no veya borç bilgisi yazmayın."),
     row(el("button",{className:"p",on:kaydet("onayda")},"Kaydet ve onaya gönder"),el("button",{on:kaydet("taslak")},"Taslak olarak kaydet"),el("button",{on:git(()=>sel?showNode():showHome())},"Vazgeç")));
-  for(const x of [y,a,c,d])x.oninput=()=>kirli=true;y.focus()}
+  for(const x of [y,a,c,d])x.oninput=()=>kirli=true;y.focus();
+  // İşlem Kaydedici'den kopyalanan metin yapıştırılınca form dolar.
+  const yap=e=>{const t=(e.clipboardData&&e.clipboardData.getData("text")||"").replace(/\r/g,""),k=t.match(/^\s*REHBER KAYDI\nMenü: (.*)\nİşlem: (.*)\nAdımlar:\n([\s\S]*)$/);if(!k)return;e.preventDefault();
+    if((a.value||c.value)&&!confirm("Formdakilerin yerine kayıt gelsin mi?"))return;y.value=mask(k[1]);a.value=mask(k[2]);c.value=mask(k[3].trim());kirli=true;toast("Kayıt alındı. Kişisel bilgi kalmadığını kontrol edip kaydedin.");(a.value?c:a).focus()};
+  document.addEventListener("paste",yap);stopPlay=()=>document.removeEventListener("paste",yap)}
 function showTopluSil(ust){ // yalnız yönetici; ust yoksa en üst düzey menüler
   const n=ust?pathOf(ust).pop():null,a=n?n.children:D.nodes,sc=new Set(),b=el("button",{className:"d",disabled:true},"Seçilenleri sil");
   const yaz=()=>{b.disabled=!sc.size;b.textContent=sc.size?sc.size+" menüyü sil":"Seçilenleri sil"};
