@@ -1,5 +1,5 @@
 "use strict";
-const SURUM="6";
+const SURUM="7";
 const $=id=>document.getElementById(id), AY=window.REHBER_AYAR||{};
 let db=null, BEN=null, RO=true, D={nodes:[],guides:[]}, UYE=[], BIL=[], GOR=[], sel=null, open=new Set(), kirli=false, sonYuk=0;
 
@@ -144,7 +144,18 @@ function iskelet(h){
     const say2={};for(const c of e.childNodes){if(c.nodeType===1){const k=c.tagName;say2[k]=(say2[k]||0)+1;if(say2[k]>12){if(say2[k]===13)out+=" ".repeat(d+1)+"... aynı türden devam ediyor\n";continue}}go(c,d+1)}};
   for(const c of b.childNodes)go(c,0);return out}
 const toText=(a,d=0)=>a.map(n=>"  ".repeat(d)+n.name+"\n"+toText(n.children,d+1)).join("");
-function parseText(t){return dedupe(fromLevels(t.split(/\r?\n/).filter(l=>l.trim()).map(l=>{const w=l.replace(/\t/g,"  ").match(/^ */)[0].length;return[w,mask(l.trim())]})))}
+// Üç biçim: girintili liste, "Emlak > Beyan > Yeni" satırları, Excel'den yapıştırılan tablo (soldaki boş hücre üsttekini sürdürür)
+const YOL=/\s*(?:>|›|»|→)\s*/;
+function yoldanAgac(yollar){const kok=[];for(const y of yollar){let a=kok;for(const h of y){const ad=mask(h.replace(/\s+/g," ").trim()).slice(0,200);if(!ad)continue;let n=a.find(x=>x.name.toLocaleLowerCase("tr")===ad.toLocaleLowerCase("tr"));if(!n){n={name:ad,children:[]};a.push(n)}a=n.children}}return kok}
+function parseText(t){
+  const L=t.split(/\r?\n/).filter(l=>l.trim());
+  if(L.some(l=>/\S\s*(>|›|»|→)\s*\S/.test(l)))return yoldanAgac(L.map(l=>l.split(YOL).filter(x=>x.trim())));
+  if(L.some(l=>l.includes("\t"))){
+    let tb=L.map(l=>l.split("\t").map(x=>x.replace(/^"|"$/g,"").trim()));const en=Math.max(...tb.map(x=>x.length));tb=tb.map(x=>[...x,...Array(en-x.length).fill("")]);
+    if(tb.length>1&&tb[0].filter(Boolean).length>1&&tb[0].filter(Boolean).every(x=>/^(sıra|no|kod|id|ana|alt|üst|\d+\.?|modül|menü|ekran|form|program|işlem|düzey|seviye|ad[ıi]?|\s)+( ?(ad[ıi]|no|kodu))?$/i.test(x)))tb.shift();
+    const kol=[...Array(en).keys()].filter(i=>tb.some(x=>/[a-zçğıöşü]/i.test(x[i])));let once=[];
+    return yoldanAgac(tb.map(x=>{const c=kol.map(i=>x[i]);let son=c.length-1;while(son>=0&&!c[son])son--;if(son<0)return[];const y=[];let yeni=false;for(let i=0;i<=son;i++){if(c[i]){y.push(c[i]);yeni=true}else y.push(yeni?"":once[i]||"")}once=y;return y.filter(Boolean)}))}
+  return dedupe(fromLevels(L.map(l=>[l.match(/^ */)[0].length,mask(l.trim())])))}
 /* ---------- ekran taslağı: yalnız alan, düğme, sekme ve sütun adları ---------- */
 const TYPES={Alan:"f",Liste:"l",Kutu:"c","Düğme":"b",Sekme:"t","Sütun":"h"};
 function parseScreen(h){
@@ -376,10 +387,22 @@ function showImport(parent){
       el("li",{},"Açılan panelde fareyi satırların üstünde gezdirin. Sayfada yalnız o menü renklenince satıra sağ tıklayın: Kopyala › outerHTML'yi kopyala (Copy › Copy outerHTML)."),el("li",{},"Aşağıya yapıştırıp “Menü adlarını çıkar”a basın.")),
     el("p",{className:"note"},"Yalnız menü bölümünü kopyalayın. Yapıştırdığınız kod sunucuya gönderilmez; yalnız sağdaki listede kalan adlar kaydedilir."),
     el("div",{className:"two"},el("div",{},...fld("iH","1. Menünün HTML kodu",h),row(el("button",{className:"p",on:cikar},"Menü adlarını çıkar")),sec,isk),
-      el("div",{},...fld("iT","2. Menü listesini kontrol edin",t),el("p",{className:"mut"},"Alt menüler iki boşluk içeriden başlar. Yanlış satırı düzeltin, kişi adı kaldıysa silin. Listeyi elle de yazabilirsiniz."))),
+      el("div",{},...fld("iT","2. Menü listesini kontrol edin",t),el("p",{className:"mut"},"Alt menüler iki boşluk içeriden başlar. Yanlış satırı düzeltin, kişi adı kaldıysa silin. Listeyi elle de yazabilirsiniz."),el("p",{className:"mut"},el("strong",{},"Excel listesi varsa "),"HTML gerekmez: hücreleri kopyalayıp doğrudan bu kutuya yapıştırın. Her düzey ayrı sütunda olmalı (Modül, Menü, Alt menü)."))),
     ...fld("iS","3. Nereye eklensin?",s),
     row(el("button",{className:"p",on:is(async()=>{const r=parseText(t.value);if(!r.length)return toast("Önce menü listesini doldurun.");
       const [c]=await menuYaz(r,s.value||null);kirli=false;sel=s.value||null;if(sel)pathOf(sel).forEach(n=>open.add(n.id));await yukle();D.nodes.forEach(n=>open.add(n.id));render();sel?showNode():showHome();toast(c?c+" yeni menü eklendi.":"Bu menülerin hepsi haritada zaten vardı.")})},"Haritaya ekle"),el("button",{on:git(()=>sel?showNode():showHome())},"Vazgeç")))}
+function showHizli(){ // menü yolu + rehber tek formda; olmayan menüler kendiliğinden açılır
+  const y=el("input",{maxLength:600,placeholder:"Emlak > Beyan İşlemleri > Yeni Beyan"}),a=el("input",{maxLength:200,placeholder:"Örnek: Yeni emlak beyanı girme"}),c=el("textarea",{rows:9}),d=el("textarea",{rows:3}),dl=el("datalist",{id:"yollar"});
+  walk(D.nodes,(n,p)=>dl.append(el("option",{value:p.map(x=>x.name).join(" > ")})));y.setAttribute("list","yollar");
+  const kaydet=dr=>is(async()=>{const h=y.value.split(YOL).map(x=>x.trim()).filter(Boolean);if(!h.length||!a.value.trim()||!c.value.trim())return toast("Menü yolunu, işlemin adını ve en az bir adımı yazın.");
+    await menuYaz(yoldanAgac([h]),null);await yukle();let l=D.nodes,n=null;for(const x of h){n=l.find(z=>z.name.toLocaleLowerCase("tr")===mask(x).toLocaleLowerCase("tr"));l=n.children}
+    await q(db.from("rehber_rehberler").insert({menu_id:n.id,baslik:mask(a.value.trim()),adimlar:mask(c.value.trim()),sorunlar:mask(d.value.trim()),durum:dr}));
+    kirli=false;sel=n.id;pathOf(sel).forEach(x=>open.add(x.id));await yenile();toast("Kaydedildi. İsterseniz şimdi ekran görüntüsünü ekleyin.")});
+  P(el("h2",{},"Hızlı rehber"),el("p",{className:"mut"},"Yalnız anlatacağınız işlemin menü yolunu yazın. Haritada olmayan menüler kendiliğinden eklenir."),
+    ...fld("hY","Menü yolu",y,"Menüleri > işaretiyle ayırın."),dl,...fld("hA","Personel ne yapmak istiyor?",a),...fld("hC","Adımlar",c,"Her satıra bir adım yazın. Menüye giriş adımları kendiliğinden eklenir."),...fld("hD","Sık karşılaşılan sorunlar (isteğe bağlı)",d),
+    el("p",{className:"note"},"Ad, adres, sicil no, T.C. kimlik no veya borç bilgisi yazmayın."),
+    row(el("button",{className:"p",on:kaydet("onayda")},"Kaydet ve onaya gönder"),el("button",{on:kaydet("taslak")},"Taslak olarak kaydet"),el("button",{on:git(()=>sel?showNode():showHome())},"Vazgeç")));
+  for(const x of [y,a,c,d])x.oninput=()=>kirli=true;y.focus()}
 function showTopluSil(ust){ // yalnız yönetici; ust yoksa en üst düzey menüler
   const n=ust?pathOf(ust).pop():null,a=n?n.children:D.nodes,sc=new Set(),b=el("button",{className:"d",disabled:true},"Seçilenleri sil");
   const yaz=()=>{b.disabled=!sc.size;b.textContent=sc.size?sc.size+" menüyü sil":"Seçilenleri sil"};
@@ -571,7 +594,7 @@ async function basla(){
   RO=BEN.rol==="okuyucu";document.querySelectorAll(".ed").forEach(x=>x.hidden=RO);document.querySelectorAll(".yo").forEach(x=>x.hidden=!YON());$("ben").title="Sürüm "+SURUM;$("ben").textContent=BEN.ad+" · "+ROL[BEN.rol];
   sel=null;open=new Set();$("q").value="";await yukle();D.nodes.forEach(n=>open.add(n.id));render();ekran(false);showHome()}
 
-$("bImport").onclick=git(()=>showImport());$("bIs").onclick=git(is(async()=>{await yukle();showIsler()}).bind($("bIs")));$("bUye").onclick=git(is(async()=>{await yukle();showUye()}).bind($("bUye")));
+$("bHiz").onclick=git(showHizli);$("bImport").onclick=git(()=>showImport());$("bIs").onclick=git(is(async()=>{await yukle();showIsler()}).bind($("bIs")));$("bUye").onclick=git(is(async()=>{await yukle();showUye()}).bind($("bUye")));
 $("bSave").onclick=yedekAl;$("bLoad").onclick=git(()=>$("file").click());
 $("file").onchange=async e=>{const f=e.target.files[0];e.target.value="";if(f)try{await yedekAc(f)}catch(h){toast(hata(h));yukle().catch(()=>{})}};
 $("bPar").onclick=git(()=>parolaForm(false));$("bCik").onclick=git(async()=>{await db.auth.signOut({scope:"local"});girisForm()});
