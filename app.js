@@ -409,31 +409,111 @@ function gorselKart(menuId){
       RO?null:row(el("button",{on:is(()=>editGorsel(n,g))},"Görüntüyü düzenle"),
         YON()&&!g.onayli?el("button",{on:is(async()=>{if(!confirm("Görüntüde kişi adı, T.C. kimlik no, adres, sicil veya borç bilgisi kalmadığını kontrol ettiniz mi?"))return;await q(db.from("rehber_gorseller").update({onayli:true}).eq("id",g.id));await yukle();don();toast("Görüntü onaylandı.")})},"Onayla"):null,
         el("button",{className:"d",on:is(async()=>{if(!confirm("Bu ekran görüntüsü silinsin mi?"))return;await q(db.from("rehber_gorseller").delete().eq("id",g.id));await yukle();don();toast("Görüntü silindi.")})},"Görüntüyü sil")))})}
+/* Görüntüdeki yazıları tarayıcının içinde okur (Tesseract). Görüntü dışarı gönderilmez. */
+let okur=null;
+function okurHazir(){return okur||(okur=(async()=>{
+  if(!window.Tesseract)await new Promise((ok,no)=>{const x=el("script",{src:"ocr/tesseract.min.js"});x.onload=ok;x.onerror=no;document.head.append(x)});
+  const yol=new URL("ocr",location.href).href,w=await Tesseract.createWorker("tur",1,{workerPath:yol+"/worker.min.js",corePath:yol,langPath:yol,workerBlobURL:false});
+  await w.setParameters({tessedit_pageseg_mode:"11"});return w})().catch(e=>{okur=null;throw e}))}
+const sade=t=>t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}).]+$/gu,"").replace(/\s+/g," ").trim();
+// Okumayı kolaylaştırır: kutu çizgilerini siler, koyu zemindeki açık yazıyı tersine çevirir. Yalnız okuma kopyasını değiştirir.
+function okumaKopyasi(cv){
+  const W=cv.width,H=cv.height,im=cv.getContext("2d").getImageData(0,0,W,H),d=im.data,g=new Uint8ClampedArray(W*H);
+  for(let i=0;i<g.length;i++)g[i]=d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11;
+  const fark=(a,b)=>Math.abs(g[a]-g[b])>7,sil=new Uint8Array(W*H);
+  for(let y=1;y<H;y++)for(let x=0,b=-1;x<=W;x++){const v=x<W&&fark(y*W+x,(y-1)*W+x);if(v&&b<0)b=x;if(!v&&b>=0){if(x-b>=34)for(let z=b;z<x;z++){sil[y*W+z]=1;sil[(y-1)*W+z]=1}b=-1}}
+  for(let x=1;x<W;x++)for(let y=0,b=-1;y<=H;y++){const v=y<H&&fark(y*W+x,y*W+x-1);if(v&&b<0)b=y;if(!v&&b>=0){if(y-b>=19)for(let z=b;z<y;z++){sil[z*W+x]=1;sil[z*W+x-1]=1}b=-1}}
+  // Her küçük karonun zemini, çevresinde en çok görülen tondur.
+  const K=8,kw=Math.ceil(W/K),kh=Math.ceil(H/K),z=new Uint8Array(kw*kh),h=new Uint16Array(32);
+  for(let j=0;j<kh;j++)for(let i=0;i<kw;i++){h.fill(0);const x0=Math.max(0,i*K-8),x1=Math.min(W,i*K+K+8),y0=Math.max(0,j*K-2),y1=Math.min(H,j*K+K+2);for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++)h[g[y*W+x]>>3]++;let m=0;for(let k=1;k<32;k++)if(h[k]>h[m])m=k;z[j*kw+i]=m*8+4}
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=y*W+x,b=z[(y/K|0)*kw+(x/K|0)];let v=255;if(!sil[i]){const f=b<128?g[i]-b:b-g[i];v=255-Math.max(0,Math.min(255,(f-6)*(255/Math.max(60,b<128?250-b:b-10))))}d[i*4]=d[i*4+1]=d[i*4+2]=v;d[i*4+3]=255}
+  const o=document.createElement("canvas");o.width=W;o.height=H;o.getContext("2d").putImageData(im,0,0);return o}
+async function yaziOku(cv){ // -> [{t,x0,y0,x1,y1}] görüntü pikseli
+  const w=await okurHazir(),k=Math.min(2.5,3400/cv.width,3400/cv.height),b=document.createElement("canvas");b.width=Math.round(cv.width*k);b.height=Math.round(cv.height*k);
+  const c=b.getContext("2d");c.imageSmoothingQuality="high";c.drawImage(okumaKopyasi(cv),0,0,b.width,b.height);
+  const {data}=await w.recognize(b,{},{blocks:true,text:false}),out=[];
+  for(const bl of data.blocks||[])for(const pr of bl.paragraphs)for(const l of pr.lines){let g=null;for(const x of l.words){
+    if(x.confidence<35||!/[\p{L}\p{N}]/u.test(x.text))continue;const q=x.bbox,h=q.y1-q.y0;
+    if(g&&q.x0-g.x1<Math.max(h,g.y1-g.y0)*.9){g.t+=" "+x.text;g.x1=q.x1;g.y0=Math.min(g.y0,q.y0);g.y1=Math.max(g.y1,q.y1)}else out.push(g={t:x.text,...q})}}
+  return out.map(x=>({ham:x.t,t:sade(x.t),x0:x.x0/k,y0:x.y0/k,x1:x.x1/k,y1:x.y1/k})).filter(x=>x.t)}
+function uzak(a,b){let p=[...Array(b.length+1).keys()];for(let i=1;i<=a.length;i++){const c=[i];for(let j=1;j<=b.length;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]!==b[j-1]));p=c}return p[b.length]}
+const ayni=(a,b)=>{a=fold(sade(a));b=fold(sade(b));if(!a||!b)return false;if(a===b)return true;const m=Math.min(a.length,b.length);return Math.abs(a.length-b.length)<3&&uzak(a,b)<=(m>=9?2:m>=5?1:0)};
+const DUGME="Kaydet,Yeni,Ekle,Sil,Ara,Bul,Listele,Sorgula,Getir,Yazdır,Vazgeç,İptal,Temizle,Güncelle,Düzenle,Değiştir,Tamam,Kapat,Rapor,Excel,Filtrele,Seç,Onayla,Gönder,İleri,Geri,Hesapla,Aktar".split(",");
+// Yazının çevresindeki kutuyu ve etiketin yanındaki giriş alanını piksellerden bulur.
+function kutucu(d,W,H){
+  const f=(x,y,X,Y)=>{if(x<0||y<0||X<0||Y<0||x>=W||X>=W||y>=H||Y>=H)return 999;const a=(y*W+x)*4,b=(Y*W+X)*4;return Math.abs(d[a]-d[b])+Math.abs(d[a+1]-d[b+1])+Math.abs(d[a+2]-d[b+2])};
+  const dik=(x,y0,y1)=>{let c=0,n=0;for(let y=y0;y<=y1;y++){n++;if(f(x,y,x-1,y)>26)c++}return c/n>.85};
+  const yat=(y,x0,x1)=>{let c=0,n=0;for(let x=x0;x<=x1;x+=2){n++;if(f(x,y,x,y-1)>26)c++}return c/n>.85};
+  const R=Math.round;
+  const cevre=p=>{const x0=R(p.x0),x1=R(p.x1),y0=R(p.y0),y1=R(p.y1),h=y1-y0,m=Math.max(90,h*6);let a,b,c,e;
+    for(let x=x0-2;x>x0-m;x--)if(dik(x,y0,y1)){a=x;break}for(let x=x1+3;x<x1+m;x++)if(dik(x,y0,y1)){b=x;break}
+    for(let y=y0-1;y>y0-h*2.2;y--)if(yat(y,x0,x1)){c=y;break}for(let y=y1+2;y<y1+h*2.2;y++)if(yat(y,x0,x1)){e=y;break}
+    return a!=null&&b!=null&&c!=null&&e!=null?{x0:a,x1:b,y0:c,y1:e,orta:Math.abs((x0-a)-(b-x1))<=Math.max(8,h*.7)&&b-a<(x1-x0)+h*8}:null};
+  const sagda=p=>{const y0=R(p.y0),y1=R(p.y1),h=y1-y0,o=R(h*.15),lim=Math.min(W-2,p.x1+Math.max(260,W*.22));
+    for(let x=R(p.x1)+3;x<lim;x++)if(dik(x,y0-1,y1+1)){let X=x+2;while(X<W-1&&!dik(X,y0-1,y1+1))X++;if(X-x<28){x=X-1;continue}
+      const a=x+4,b=X-4;let c,e;for(let y=y0+o;y>y0-h*1.6;y--)if(yat(y,a,b)){c=y;break}for(let y=y1-o;y<y1+h*1.6;y++)if(yat(y,a,b)){e=y;break}
+      return c!=null&&e!=null&&e-c>=h*.9?{x0:x,x1:X,y0:c,y1:e}:null}
+    return null};
+  const altta=p=>{const x0=R(p.x0),x1=R(p.x1),h=R(p.y1-p.y0),q=Math.max(x1,x0+30);for(let y=R(p.y1)+2;y<p.y1+h*1.6;y++)if(yat(y,x0+4,q)){let e;for(let z=y+R(h*.9);z<y+h*4;z++)if(yat(z,x0+4,q)){e=z;break}if(e==null)return null;let a,b;
+      for(let x=x0+3;x>x0-14;x--)if(dik(x,y+4,e-4)){a=x;break}for(let x=q;x<W;x++)if(dik(x,y+4,e-4)){b=x;break}return a!=null&&b!=null&&b-a>=40?{x0:a,x1:b,y0:y,y1:e}:null}return null};
+  return{cevre,alan:p=>sagda(p)||altta(p)}}
+
 async function editGorsel(n,g){
-  const cv=el("canvas",{className:"cv"}),cx=cv.getContext("2d"),kap=el("div",{className:"cvk",hidden:true},cv),liste=el("div"),ar=el("div",{className:"row",hidden:true}),onay=el("input",{type:"checkbox"}),dos=el("input",{type:"file",accept:"image/png,image/jpeg,image/webp",hidden:true});
-  let nk=g?g.noktalar.map(x=>({...x})):[],arac="kapat",geri=[],bas=null,var_=false;
+  const cv=el("canvas",{className:"cv"}),cx=cv.getContext("2d",{willReadFrequently:true}),kap=el("div",{className:"cvk",hidden:true},cv),liste=el("div"),ar=el("div",{className:"row",hidden:true}),onay=el("input",{type:"checkbox"}),dos=el("input",{type:"file",accept:"image/png,image/jpeg,image/webp",hidden:true});
+  let nk=g?g.noktalar.map(x=>({...x})):[],arac="kapat",geri=[],bas=null,var_=false,yazi=null,mesgul=false;
+  const durumY=el("p",{className:"mut",role:"status"});
   const adlar=el("datalist",{id:"ekAd"}),oner=n?[...n.screen,...n.children.map(c=>({t:"m",n:c.name}))]:D.nodes.map(c=>({t:"m",n:c.name}));for(const x of oner)adlar.append(el("option",{value:x.n}));
   const kutular=()=>{kap.querySelectorAll(".nk").forEach(x=>x.remove());nk.forEach((x,i)=>{const e=el("div",{className:"nk ed2"},String(i+1));e.style.cssText="left:"+x.x*100+"%;top:"+x.y*100+"%;width:"+x.w*100+"%;height:"+x.h*100+"%";kap.append(e)})};
   const ciz=()=>{kutular();liste.replaceChildren(...nk.map((x,i)=>{const a=el("input",{value:x.n,maxLength:60,placeholder:"Ekrandaki adı",oninput(){x.n=a.value;const o=oner.find(y=>y.n===a.value);if(o&&NT[o.t]){x.t=o.t;t.value=o.t}kirli=true}}),t=el("select",{onchange(){x.t=t.value;kirli=true}});a.setAttribute("list","ekAd");a.setAttribute("aria-label",(i+1)+". yerin adı");t.setAttribute("aria-label",(i+1)+". yerin türü");
       for(const k in NT)t.append(el("option",{value:k},NT[k]));t.value=x.t;return el("div",{className:"nl"},el("strong",{},(i+1)+"."),a,t,el("button",{className:"d",on(){nk.splice(i,1);kirli=true;ciz()}},"Sil"))}))};
   const sakla=()=>{geri.push([cx.getImageData(0,0,cv.width,cv.height),nk.map(x=>({...x}))]);if(geri.length>15)geri.shift()};
-  const yukleG=async src=>{const im=new Image();im.src=src;await im.decode();const o=Math.min(1,1500/im.naturalWidth,1500/im.naturalHeight);cv.width=Math.round(im.naturalWidth*o);cv.height=Math.round(im.naturalHeight*o);cx.imageSmoothingQuality="high";cx.drawImage(im,0,0,cv.width,cv.height);geri=[];var_=true;kap.hidden=ar.hidden=son.hidden=false;ciz()};
-  const dosya=async f=>{if(!f||!/^image\/(png|jpeg|webp)$/.test(f.type))return toast("PNG, JPG veya WEBP biçiminde bir görüntü seçin.");const u=URL.createObjectURL(f);try{nk=[];await yukleG(u);onay.checked=false;kirli=true;toast("Görüntü alındı. Önce kişisel bilgilerin üstünü kapatın.")}catch(e){toast("Görüntü açılamadı.")}finally{URL.revokeObjectURL(u)}};
+  const yukleG=async src=>{const im=new Image();im.src=src;await im.decode();const o=Math.min(1,1500/im.naturalWidth,1500/im.naturalHeight);cv.width=Math.round(im.naturalWidth*o);cv.height=Math.round(im.naturalHeight*o);cx.imageSmoothingQuality="high";cx.drawImage(im,0,0,cv.width,cv.height);geri=[];yazi=null;var_=true;kap.hidden=ar.hidden=son.hidden=false;ciz()};
+  const dosya=async f=>{if(!f||!/^image\/(png|jpeg|webp)$/.test(f.type))return toast("PNG, JPG veya WEBP biçiminde bir görüntü seçin.");const u=URL.createObjectURL(f);try{nk=[];await yukleG(u);onay.checked=false;kirli=true}catch(e){return toast("Görüntü açılamadı.")}finally{URL.revokeObjectURL(u)}await bul()};
+  const kilit=v=>{mesgul=v;ar.querySelectorAll("button").forEach(x=>x.disabled=v);son.querySelectorAll("button").forEach(x=>x.disabled=v)};
+  const oran=(k,t,ad)=>({t,n:ad,x:Math.max(0,k.x0/cv.width),y:Math.max(0,k.y0/cv.height),w:(Math.min(cv.width,k.x1)-Math.max(0,k.x0))/cv.width,h:(Math.min(cv.height,k.y1)-Math.max(0,k.y0))/cv.height});
+  const pay=p=>{const h=p.y1-p.y0;return{x0:p.x0-h*.6,x1:p.x1+h*.6,y0:p.y0-h*.4,y1:p.y1+h*.4}};
+  const kesis=(a,b)=>a.x0<b.x1&&b.x0<a.x1&&a.y0<b.y1&&b.y0<a.y1;
+  const yerKutu=(p,t,K)=>{if(t==="f"||t==="l"){const a=K.alan(p);if(a)return a;const h=p.y1-p.y0;return{x0:p.x1+h*.5,x1:p.x1+h*11,y0:p.y0-h*.4,y1:p.y1+h*.4}}
+    if(t==="c"){const h=p.y1-p.y0;return{x0:p.x0-h*1.9,x1:p.x1,y0:p.y0-h*.2,y1:p.y1+h*.2}}return t==="m"?pay(p):K.cevre(p)||pay(p)};
+  async function bul(){ // yazıları okur, uzun numaraları kapatır, bilinen yerleri işaretler
+    if(!var_||mesgul)return;kilit(true);durumY.textContent="Görüntüdeki yazılar okunuyor… İlk kullanımda biraz uzun sürebilir.";
+    try{
+      if(!yazi)yazi=await yaziOku(cv);if(!cv.isConnected)return;
+      sakla();const K=kutucu(cx.getImageData(0,0,cv.width,cv.height).data,cv.width,cv.height),tum2=yazi;
+      const gizli=new Set(yazi.filter(p=>mask(p.ham)!==p.ham||/^(aktif )?kullanici( adi)?\s*:\s*\S|^(hos ?geldin|sayin )/.test(fold(p.t))));yazi=yazi.filter(p=>!gizli.has(p));
+      const yeni=[],kull=new Set();
+      const ekle=(p,t,ad,k)=>{if(nk.concat(yeni.map(x=>x.o)).some(x=>fold(x.n)===fold(ad)))return;kull.add(p);yeni.push({o:oran(k,t,ad),k})};
+      const ara=(ad,t)=>{const a=yazi.filter(p=>!kull.has(p)&&ayni(p.t,ad));if(!a.length)return;const p=(t==="b"||t==="t"?a.find(x=>{const k=K.cevre(x);return k&&k.orta}):t==="f"||t==="l"?a.find(x=>K.alan(x)):null)||(t==="b"?a[a.length-1]:a[0]);ekle(p,t,ad,yerKutu(p,t,K))};
+      for(const x of oner)if(NT[x.t])ara(x.n,x.t);
+      if(n)for(const gd of guidesOf(n.id))for(const adim of lines(gd.steps)){const w=adim.split(/\s+/);for(let u=Math.min(5,w.length);u>0;u--)for(let i=0;i+u<=w.length;i++){const ad=sade(w.slice(i,i+u).join(" "));if(ad.length<2)continue;const sn=fold(w.slice(i+u,i+u+2).join(" "));
+        if(yazi.some(p=>!kull.has(p)&&ayni(p.t,ad)))ara(ad,/^alan/.test(sn)?"f":/^liste/.test(sn)?"l":/^kutu/.test(sn)?"c":/^sekme/.test(sn)?"t":/^menu/.test(sn)?"m":yazi.some(p=>ayni(p.t,ad)&&K.alan(p)&&!(K.cevre(p)||{}).orta)?"f":"b")}}
+      if(n)for(const ad of DUGME)if(yazi.some(p=>ayni(p.t,ad)&&(K.cevre(p)||{}).orta))ara(ad,"b");
+      if(n){const aday=[];for(const p of yazi){if(kull.has(p)||p.t.length<2||p.t.length>40||!/\p{L}{2}/u.test(p.t)||yeni.some(y=>kesis(y.k,p)))continue;const c=K.cevre(p);if(c&&c.orta){aday.push({p,t:"b",k:c,u:0});continue}if(c&&c.x1-c.x0<cv.width*.45)continue;const a=K.alan(p);if(a&&a.x1-a.x0<cv.width*.7&&a.y1-a.y0<(p.y1-p.y0)*5)aday.push({p,t:"f",k:a,u:Math.max(0,a.x0-p.x1)})}
+        aday.sort((a,b)=>a.u-b.u);for(const a of aday)if(!yeni.some(y=>kesis(y.k,a.k))&&yeni.length<60)ekle(a.p,a.t,a.p.t,a.k)}
+      // Bulunan alanların içindeki yazılar (girilmiş değerler) de kapatılır.
+      const alanK=yeni.filter(y=>y.o.t==="f"||y.o.t==="l").map(y=>y.k);for(const p of tum2){const mx=(p.x0+p.x1)/2,my=(p.y0+p.y1)/2;if(!kull.has(p)&&alanK.some(k=>mx>k.x0&&mx<k.x1&&my>k.y0&&my<k.y1))gizli.add(p)}
+      cx.fillStyle="#5b6662";for(const p of gizli){const k=pay(p);cx.fillRect(k.x0,k.y0,k.x1-k.x0,k.y1-k.y0)}yazi=yazi.filter(p=>!gizli.has(p));if(gizli.size)onay.checked=false;
+      yeni.sort((a,b)=>a.o.y-b.o.y||a.o.x-b.o.x);nk.push(...yeni.map(x=>x.o));if(yeni.length)kirli=true;ciz();
+      durumY.textContent=(yeni.length?yeni.length+" yer kendiliğinden işaretlendi. Adlarını ve türlerini kontrol edin, gereksizleri silin.":"Yeni bir yer bulunamadı. “Yer işaretle” seçiliyken bir yazının üstüne tıklayabilir veya çevresini çizebilirsiniz.")+(gizli.size?" "+gizli.size+" yerde numara, girilmiş bilgi veya kullanıcı adı kapatıldı.":"")+" Tablolardaki ve düz yazıdaki kişi bilgileri otomatik kapatılmaz; onları siz kapatın."
+    }catch(e){console.warn(e);durumY.textContent="Görüntüdeki yazılar okunamadı. Yerleri “Yer işaretle” ile elle işaretleyin."}finally{kilit(false)}}
   dos.onchange=()=>{dosya(dos.files[0]);dos.value=""};
   const yer=e=>{const r=cv.getBoundingClientRect(),s=v=>Math.max(0,Math.min(1,v));return[s((e.clientX-r.left)/r.width),s((e.clientY-r.top)/r.height)]};
   const sec=el("div",{className:"secim",hidden:true});kap.append(sec);
   const kare=e=>{const [x,y]=yer(e);return{x:Math.min(x,bas[0]),y:Math.min(y,bas[1]),w:Math.abs(x-bas[0]),h:Math.abs(y-bas[1])}};
-  cv.onpointerdown=e=>{bas=yer(e);cv.setPointerCapture(e.pointerId);e.preventDefault()};
+  cv.onpointerdown=e=>{if(mesgul)return;bas=yer(e);cv.setPointerCapture(e.pointerId);e.preventDefault()};
   cv.onpointermove=e=>{if(!bas)return;const k=kare(e);sec.hidden=false;sec.style.cssText="left:"+k.x*100+"%;top:"+k.y*100+"%;width:"+k.w*100+"%;height:"+k.h*100+"%"};
   cv.onpointercancel=()=>{bas=null;sec.hidden=true};
-  cv.onpointerup=e=>{if(!bas)return;const k=kare(e);bas=null;sec.hidden=true;if(k.w*cv.width<6||k.h*cv.height<6)return;sakla();kirli=true;
+  cv.onpointerup=e=>{if(!bas)return;const k=kare(e);bas=null;sec.hidden=true;if(k.w*cv.width<6||k.h*cv.height<6){
+      if(arac!=="isaret")return;const X=k.x*cv.width,Y=k.y*cv.height,p=(yazi||[]).find(p=>X>p.x0-6&&X<p.x1+6&&Y>p.y0-6&&Y<p.y1+6);if(!p)return toast("Burada okunan bir yazı yok. Yerin çevresini fareyle çizin.");
+      const K=kutucu(cx.getImageData(0,0,cv.width,cv.height).data,cv.width,cv.height),c=K.cevre(p),t=!n?"m":c&&c.orta?"b":K.alan(p)?"f":"b";sakla();kirli=true;nk.push(oran(yerKutu(p,t,K),t,p.t));return ciz()}
+    sakla();kirli=true;
     const X=Math.floor(k.x*cv.width),Y=Math.floor(k.y*cv.height),W=Math.ceil(k.w*cv.width),H=Math.ceil(k.h*cv.height);
-    if(arac==="kapat"){cx.fillStyle="#5b6662";cx.fillRect(X,Y,W,H);onay.checked=false}
-    else if(arac==="kirp"){if(W<100||H<60){geri.pop();return toast("Kırpılan alan çok küçük.")}const d=cx.getImageData(X,Y,W,H),ew=cv.width,eh=cv.height;cv.width=W;cv.height=H;cx.putImageData(d,0,0);nk=nk.map(p=>({...p,x:(p.x*ew-X)/W,y:(p.y*eh-Y)/H,w:p.w*ew/W,h:p.h*eh/H})).filter(p=>p.x>=0&&p.y>=0&&p.x+p.w<=1.001&&p.y+p.h<=1.001)}
+    if(arac==="kapat"){cx.fillStyle="#5b6662";cx.fillRect(X,Y,W,H);onay.checked=false;if(yazi)yazi=yazi.filter(p=>!kesis(p,{x0:X,y0:Y,x1:X+W,y1:Y+H}))}
+    else if(arac==="kirp"){if(W<100||H<60){geri.pop();return toast("Kırpılan alan çok küçük.")}yazi=null;const d=cx.getImageData(X,Y,W,H),ew=cv.width,eh=cv.height;cv.width=W;cv.height=H;cx.putImageData(d,0,0);nk=nk.map(p=>({...p,x:(p.x*ew-X)/W,y:(p.y*eh-Y)/H,w:p.w*ew/W,h:p.h*eh/H})).filter(p=>p.x>=0&&p.y>=0&&p.x+p.w<=1.001&&p.y+p.h<=1.001)}
     else nk.push({t:n?"b":"m",n:"",...k});
     ciz();if(arac==="isaret")liste.lastElementChild.querySelector("input").focus()};
   const at=(k,ad)=>{const b=el("button",{"aria-pressed":String(arac===k),className:"at",on(){arac=k;ar.querySelectorAll(".at").forEach(x=>x.setAttribute("aria-pressed",String(x===b)))}},ad);return b};
-  ar.append(at("kapat","Bilgiyi kapat"),at("isaret","Yer işaretle"),at("kirp","Kırp"),el("button",{on(){const x=geri.pop();if(!x)return toast("Geri alınacak işlem yok.");cv.width=x[0].width;cv.height=x[0].height;cx.putImageData(x[0],0,0);nk=x[1];ciz()}},"Geri al"));
+  ar.append(at("kapat","Bilgiyi kapat"),at("isaret","Yer işaretle"),at("kirp","Kırp"),el("button",{on(){const x=geri.pop();if(!x)return toast("Geri alınacak işlem yok.");if(cv.width!==x[0].width||cv.height!==x[0].height)yazi=null;cv.width=x[0].width;cv.height=x[0].height;cx.putImageData(x[0],0,0);nk=x[1];ciz()}},"Geri al"),el("button",{on:bul},"Yerleri otomatik bul"));
   const kaydet=is(async()=>{
     if(!var_)return toast("Önce ekran görüntüsünü ekleyin.");if(nk.some(x=>!x.n.trim()))return toast("İşaretlediğiniz her yere ekrandaki adını yazın.");
     if(!onay.checked)return toast("Kişisel bilgi kalmadığını kontrol edip kutuyu işaretleyin.");
@@ -441,12 +521,12 @@ async function editGorsel(n,g){
     const o=z=>Math.round(z*1e4)/1e4,x={veri:v,noktalar:nk.map(p=>({t:p.t,n:mask(p.n.trim()),x:o(p.x),y:o(p.y),w:o(p.w),h:o(p.h)})),onayli:YON()};
     if(g)await q(db.from("rehber_gorseller").update(x).eq("id",g.id));else await q(db.from("rehber_gorseller").insert({...x,menu_id:n?n.id:null}));
     kirli=false;await yukle();n?showNode():showHome();toast(YON()?"Ekran görüntüsü kaydedildi.":"Ekran görüntüsü yöneticinin onayına gönderildi.")});
-  const son=el("div",{hidden:true},el("h3",{},"İşaretli yerler"),el("p",{className:"mut"},"“Yer işaretle” ile düğme ve alanların çevresini çizin, ekrandaki adını yazın. Rehber adımında bu ad geçince imleç oraya gider."),liste,adlar,
+  const son=el("div",{hidden:true},el("h3",{},"İşaretli yerler"),el("p",{className:"mut"},"Rehber adımında bu adlardan biri geçince imleç oraya gider. Eksik olanı “Yer işaretle” seçiliyken yazısına tıklayarak ekleyin."),liste,adlar,
     el("label",{className:"chk",style:"margin-top:18px"},onay,"Görüntüde kişi adı, T.C. kimlik no, adres, sicil veya borç bilgisi kalmadığını kontrol ettim."),row(el("button",{className:"p",on:kaydet},"Görüntüyü kaydet")));
   P(el("h2",{},n?"Ekran görüntüsü: "+n.name:"TeraCity ana ekran görüntüsü"),
     el("ol",{},el("li",{},"TeraCity'de ekranı mümkünse boşken açın."),el("li",{},"Windows + Shift + S ile ekranı seçin."),el("li",{},"Bu sayfaya dönüp Ctrl + V'ye basın.")),
     el("p",{className:"note"},"Kapattığınız yerler tarayıcınızda silinir; sunucuya yalnız kapatılmış görüntü gider. Yöneticinin onayına kadar okuyucular göremez."),
-    row(el("button",{on:()=>dos.click()},"Dosyadan seç"),dos,el("button",{on:git(()=>n?showNode():showHome())},"Vazgeç")),ar,kap,son);
+    row(el("button",{on:()=>dos.click()},"Dosyadan seç"),dos,el("button",{on:git(()=>n?showNode():showHome())},"Vazgeç")),ar,durumY,kap,son);
   const yap=e=>{const f=[...(e.clipboardData?e.clipboardData.items:[])].find(x=>x.kind==="file"&&x.type.startsWith("image/"));if(f){e.preventDefault();if(var_&&!confirm("Yeni görüntü şu ankinin yerine geçsin mi?"))return;dosya(f.getAsFile())}};
   document.addEventListener("paste",yap);stopPlay=()=>document.removeEventListener("paste",yap);
   if(g)await yukleG(await gorselAl(g))}
