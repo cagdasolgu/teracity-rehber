@@ -89,3 +89,4 @@ button:disabled{opacity:.55;cursor:default}
 .nl{display:grid;grid-template-columns:28px 1fr 120px auto;gap:8px;align-items:center;margin:8px 0}
 .kg{max-width:100%;border:1px solid var(--line);border-radius:6px;display:block}
 .chk input{flex:none}
+.ok{position:absolute;border:1px dashed #0b6450;border-radius:3px;pointer-events:none;background:#0b645014}
