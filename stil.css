@@ -74,3 +74,6 @@ details{margin:10px 0}summary{cursor:pointer}
 .gc{border-top:1px solid var(--line);padding-top:10px}
 .parola{font:24px Consolas,monospace;background:var(--soft);padding:14px;border-radius:6px;overflow-wrap:anywhere;user-select:all}
 button:disabled{opacity:.55;cursor:default}
+.bs{display:block;width:100%;text-align:left;margin:6px 0}
+.bs span{display:block;overflow-wrap:anywhere}
+.bs[aria-pressed=true]{border-color:var(--acc);background:var(--soft)}

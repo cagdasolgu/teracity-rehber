@@ -47,7 +47,8 @@ async function yukle(){
 /* ---------- HTML -> menü ağacı ---------- */
 const SKIP=/^(SCRIPT|STYLE|SVG|IMG|INPUT|SELECT|TEXTAREA|NOSCRIPT|TEMPLATE|IFRAME|HEAD)$/i;
 const SUB=/sub|child|collapse|dropdown|panel-body|accordion-(body|content)/i;
-const clsOf=e=>e.getAttribute("class")||"";
+const clsOf=e=>e.getAttribute("class")||"", idOf=e=>e.getAttribute("id")||"";
+const altMi=e=>SUB.test(clsOf(e))||/(Nodes|_children|submenu)$/i.test(idOf(e));
 const iconEl=e=>/material-(icons|symbols)|badge/i.test(clsOf(e));
 function clean(s){s=mask(s.replace(/[\u00a0\s]+/g," ").replace(/^[\s▸▶►▾▼›»+•\-]+|[\s▸▶►▾▼›»+•]+$/g,"").trim());return /[a-zçğıöşü]/i.test(s)&&s.length<=120?s:""}
 function textOf(e,stop){let s="";for(const c of e.childNodes){if(c.nodeType===3)s+=c.data;else if(c.nodeType===1&&!SKIP.test(c.tagName)&&!iconEl(c)&&!(stop&&stop(c)))s+=" "+textOf(c,stop)}return s}
@@ -69,19 +70,78 @@ function fromAny(e){
     const atom=/^(A|BUTTON|SPAN|LABEL|H[1-6]|SUMMARY)$/.test(c.tagName)&&!c.querySelector("a,button,div,ul,table");
     if(atom){const t=clean(textOf(c))||hint(c);r=t?[{name:t,children:[]}]:[]}else r=fromAny(c);
     if(!r.length)continue;
-    if(single&&out.length&&(r.length>1||(!atom&&SUB.test(clsOf(c))))){out[out.length-1].children.push(...r);single=false}
+    if(single&&out.length&&(r.length>1||(!atom&&altMi(c)))){out[out.length-1].children.push(...r);single=false}
     else{out.push(...r);single=r.length===1&&!r[0].children.length}
   }
   return out}
 function dedupe(a){const m=new Map();for(const n of a){const k=n.name.toLocaleLowerCase("tr");if(m.has(k))m.get(k).children.push(...n.children);else m.set(k,n)}const r=[...m.values()];r.forEach(n=>n.children=dedupe(n.children));return r}
-function parseHtml(h){
-  const b=new DOMParser().parseFromString(h,"text/html").body;
-  const lv=[...b.querySelectorAll("[aria-level]")];
-  let r;
-  if(lv.length>1&&!lv.some(x=>x.querySelector("[aria-level]")))r=fromLevels(lv.map(x=>[+x.getAttribute("aria-level")||1,clean(textOf(x))||hint(x)]));
-  else if(b.querySelector("li"))r=fromLi(b);
-  else r=fromAny(b);
-  return dedupe(r)}
+// Düz listelerde düzey bilgisi: aria-level, data-level, "level-2" sınıfı, ağaç girintisi veya iç boşluk
+function duzey(e){
+  for(const k of ["aria-level","data-level","data-depth","data-lvl"]){const v=parseInt(e.getAttribute(k),10);if(v>=0)return v}
+  const m=clsOf(e).match(/(?:^|[\s_-])(?:level|lvl|depth|seviye|rtLevel)[-_]?(\d{1,2})(?=\s|$)/i);if(m)return+m[1];
+  return null}
+function fromDuz(b){
+  let a=[...b.querySelectorAll("*")].map(e=>[duzey(e),e]).filter(x=>x[0]!==null);
+  a=a.filter(x=>!a.some(y=>y!==x&&x[1].contains(y[1])));                       // yalnız en içtekiler
+  if(a.length>1&&new Set(a.map(x=>x[0])).size>1)return fromLevels(a.map(([l,e])=>[l,clean(textOf(e))||hint(e)]));
+  const el2=[...b.querySelectorAll("tr,li,div")].filter(e=>e.querySelector("[class*=elbow],[class*=indent]")&&!e.querySelector("tr,li"));
+  const ic=el2.filter(e=>!el2.some(y=>y!==e&&e.contains(y)&&clean(textOf(y))));
+  if(ic.length>1){const t=ic.map(e=>[e.querySelectorAll("[class*=elbow],[class*=indent]").length,clean(textOf(e))||hint(e)]).filter(x=>x[1]);if(new Set(t.map(x=>x[0])).size>1)return fromLevels(t)}
+  const px=e=>{const m=(e.getAttribute("style")||"").match(/(?:padding|margin|text-indent)(?:-left)?\s*:\s*([\d.]+)(px|em|rem)/i);return m?+m[1]*(m[2]==="px"?1:16):null};
+  let p=[...b.querySelectorAll("a,li,div,td,span")].map(e=>[px(e),e]).filter(x=>x[0]!==null);p=p.filter(x=>!p.some(y=>y!==x&&x[1].contains(y[1])));
+  if(p.length>2&&new Set(p.map(x=>x[0])).size>1&&p.length>=b.querySelectorAll("a").length*.8)return fromLevels(p.map(([l,e])=>[l,clean(textOf(e))||hint(e)]));
+  return null}
+function agac(b){
+  const ic=b.querySelector("li li");
+  const kutu=document.implementation.createHTMLDocument("").body;kutu.append(b.cloneNode(true));
+  return dedupe((!ic&&fromDuz(kutu))||(kutu.querySelector("li")&&/^(UL|OL)$/.test(b.tagName)?fromLi(kutu):karma(kutu)))}
+// Liste ve listesiz başlıklar yan yanaysa (akordeon) ikisini birleştirir.
+function karma(b){
+  if(!b.querySelector("li"))return fromAny(b);
+  const go=e=>{const out=[];let son=null;for(const c of e.childNodes){
+    if(c.nodeType===3){const t=clean(c.data);if(t){son={name:t,children:[]};out.push(son)}continue}
+    if(c.nodeType!==1||SKIP.test(c.tagName)||iconEl(c))continue;
+    if(/^(UL|OL)$/.test(c.tagName)){const w=c.ownerDocument.createElement("div");w.append(c.cloneNode(true));const r=fromLi(w);if(son&&!son.children.length)son.children=r;else out.push(...r);son=null;continue}
+    if(c.querySelector("ul,ol")){const r=go(c);if(son&&!son.children.length&&r.length&&(altMi(c)||r.length>1)&&!r.some(x=>x.children.length&&r.length===1)){son.children=r;son=null}else{out.push(...r);son=null}continue}
+    const r=fromAny((()=>{const w=c.ownerDocument.createElement("div");w.append(c.cloneNode(true));return w})());
+    if(r.length===1){son=r[0];out.push(son)}else if(r.length){if(son&&!son.children.length&&altMi(c))son.children=r;else out.push(...r);son=null}}
+    return out};
+  return go(b)}
+const say=a=>{let c=0;walk(a,()=>c++);return c};
+// Kopyalanan kodda ayrı duran menüleri bulur: [{ad, liste}]
+function bolumler(h){
+  const doc=new DOMParser().parseFromString(h,"text/html"),b=doc.body;
+  const guclu=e=>e.tagName==="NAV"||/^(navigation|menu|menubar|tree)$/.test(e.getAttribute("role")||"")||(!altMi(e)&&/menu|nav|sidebar|side-bar|tree|accordion|left|(^|[_-])sol|Sol(?=[A-Z_-]|$)/i.test(idOf(e)));
+  const yer=e=>{const k=idOf(e)+" "+clsOf(e);return/top|ust|üst|header|horiz|yatay/i.test(k)?"ust":/left|sol|side|vert|tree|dikey/i.test(k)?"sol":""};
+  const ipucu=e=>guclu(e)||/(^|[\s_-])(main-?menu|menu|navbar|nav|sidebar|side-?menu|left-?menu|top-?menu|tree(view)?|accordion)(?=$|[\s_-])/i.test(clsOf(e));
+  const ad2=e=>[...e.querySelectorAll("a,button,li,td,span")].filter(x=>clean(textOf(x))).length>1;
+  const ayrik=a=>a.filter(x=>!a.some(y=>y!==x&&y.contains(x)));
+  const bol=e=>{
+    if(SKIP.test(e.tagName))return[];
+    const liste=/^(UL|OL)$/.test(e.tagName);
+    if(liste)return[e];
+    if(ipucu(e)&&ad2(e)){const alt=ayrik([...e.querySelectorAll("*")].filter(x=>guclu(x)&&!x.closest("li")&&ad2(x)));if(alt.length<2||(guclu(e)&&new Set(alt.map(yer).filter(Boolean)).size<2))return[e]}
+    const ch=[...e.children];
+    if(ch.filter(c=>/^(UL|OL)$/.test(c.tagName)&&c.previousElementSibling&&!/^(UL|OL)$/.test(c.previousElementSibling.tagName)&&clean(textOf(c.previousElementSibling))).length>1)return[e];
+    return ch.flatMap(bol)};
+  const out=[];
+  for(const e of bol(b)){const l=agac(e);if(say(l)>1)out.push({l,e})}
+  // Aynı içerikli bölümler (ör. mobil kopya) bir kez gösterilir
+  const gor=new Set(),tek=out.filter(x=>{const k=toText(x.l);if(gor.has(k))return false;gor.add(k);return true});
+  return{b:tek.map(x=>x.l),cerceve:doc.querySelectorAll("iframe,frame").length||/<frame[\s>]/i.test(h)}}
+function parseHtml(h){const b=new DOMParser().parseFromString(h,"text/html").body;return agac(b)}
+// Yazıları "Metin 1" diye değiştirir; yalnız etiket düzeni kalır. Sorun bildirirken paylaşmak içindir.
+function iskelet(h){
+  const b=new DOMParser().parseFromString(h,"text/html").body;let n=0,out="";const izin=["role","aria-level","aria-expanded","data-level","data-depth"];
+  const kim=s=>s.replace(/[^\w\s-]/g,"").replace(/\d{3,}/g,"#").slice(0,80);
+  const go=(e,d)=>{if(out.length>60000||d>40)return;
+    if(e.nodeType===3){if(e.data.trim())out+=" ".repeat(d)+"Metin "+(++n)+"\n";return}
+    if(e.nodeType!==1||/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|HEAD|META|LINK)$/i.test(e.tagName))return;
+    let a="";if(idOf(e))a+=' id="'+kim(idOf(e))+'"';if(clsOf(e))a+=' class="'+kim(clsOf(e))+'"';for(const k of izin)if(e.hasAttribute(k))a+=" "+k+'="'+kim(e.getAttribute(k))+'"';
+    const p=(e.getAttribute("style")||"").match(/(padding-left|margin-left|text-indent|display)\s*:\s*[\w.]+/gi);if(p)a+=' style="'+p.join(";")+'"';
+    out+=" ".repeat(d)+"<"+e.tagName.toLowerCase()+a+">\n";if(/^svg$/i.test(e.tagName))return;
+    const say2={};for(const c of e.childNodes){if(c.nodeType===1){const k=c.tagName;say2[k]=(say2[k]||0)+1;if(say2[k]>12){if(say2[k]===13)out+=" ".repeat(d+1)+"... aynı türden devam ediyor\n";continue}}go(c,d+1)}};
+  for(const c of b.childNodes)go(c,0);return out}
 const toText=(a,d=0)=>a.map(n=>"  ".repeat(d)+n.name+"\n"+toText(n.children,d+1)).join("");
 function parseText(t){return dedupe(fromLevels(t.split(/\r?\n/).filter(l=>l.trim()).map(l=>{const w=l.replace(/\t/g,"  ").match(/^ */)[0].length;return[w,mask(l.trim())]})))}
 /* ---------- ekran taslağı: yalnız alan, düğme, sekme ve sütun adları ---------- */
@@ -205,6 +265,7 @@ function showNode(){
       RO?null:el("button",{on:()=>editScreen(n)},n.screen.length?"Ekran alanlarını düzenle":"Ekran alanlarını ekle"),
       RO?null:el("button",{on:()=>showImport(n.id)},"Altına menü ekle"),
       RO?null:el("button",{on:is(async()=>{const s=prompt("Menünün yeni adı:",n.name);if(s&&s.trim()&&s.trim()!==n.name){await q(db.from("rehber_menuler").update({ad:s.trim()}).eq("id",n.id));await yenile()}})},"Adını değiştir"),
+      !RO&&YON()&&n.children.length>1?el("button",{className:"d",on:()=>showTopluSil(n.id)},"Alt menüleri toplu sil"):null,
       !RO&&YON()?el("button",{className:"d",on:is(async()=>{const ids=new Set();walk([n],x=>ids.add(x.id));const c=D.guides.filter(g=>ids.has(g.nodeId)).length;
         if(!confirm("“"+n.name+"” ve altındaki "+(ids.size-1)+" menü ile "+c+" rehber silinsin mi? Bu işlem herkes için geçerli olur."))return;
         await q(db.from("rehber_menuler").delete().eq("id",n.id));sel=null;await yenile();toast("Menü silindi.")})},"Menüyü sil"):null))}
@@ -276,18 +337,41 @@ async function menuYaz(kaynak,ust){ // yeni menüleri ekler, [eklenen sayısı, 
   for(let i=0;i<yeni.length;i+=500)await q(db.from("rehber_menuler").insert(yeni.slice(i,i+500)));
   return[yeni.length,es]}
 function showImport(parent){
-  const h=el("textarea",{rows:12,className:"code",spellcheck:false}),t=el("textarea",{rows:12,className:"code",spellcheck:false}),s=el("select");
+  let ham="";
+  const h=el("textarea",{rows:12,className:"code",spellcheck:false}),t=el("textarea",{rows:12,className:"code",spellcheck:false}),s=el("select"),sec=el("div",{id:"bolum"}),isk=el("div");
   s.append(el("option",{value:""},"En üst düzey"));walk(D.nodes,(n,p)=>s.append(el("option",{value:n.id},pathStr(p))));if(parent)s.value=parent;
   t.onkeydown=e=>{if(e.key==="Tab"&&!e.shiftKey){e.preventDefault();t.setRangeText("  ",t.selectionStart,t.selectionEnd,"end")}};t.oninput=()=>kirli=true;
+  const cikar=()=>{
+    if(!h.value.trim())return toast("Önce menünün HTML kodunu yapıştırın.");
+    ham=h.value;h.value="";isk.replaceChildren();const {b,cerceve}=bolumler(ham),hep=parseHtml(ham);
+    const koy=(l,btn)=>{t.value=toText(l);kirli=true;sec.querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",String(x===btn)))};
+    const dug=(l,ad)=>{const x=el("button",{className:"bs","aria-pressed":"false",on:()=>koy(l,x)},el("strong",{},ad+" ("+say(l)+" menü)"),el("span",{className:"mut"},l.slice(0,4).map(n=>n.name).join(", ")+(l.length>4?"…":"")));return x};
+    const liste=b.length>1?[...b.map((l,i)=>dug(l,(i+1)+". bölüm")),dug(hep,"Hepsi birlikte")]:[];
+    sec.replaceChildren(...[
+      cerceve?el("p",{className:"note"},"Bu kodda ayrı bir çerçeve (frame) var. Çerçevenin içindeki menü bu kopyada yoktur. İstediğiniz menünün tam üstüne sağ tıklayıp “İncele” deyin ve o çerçevenin içindeki satırı kopyalayın."):null,
+      ...(liste.length?[el("p",{style:"margin:14px 0 6px"},el("strong",{},"Kodda "+b.length+" ayrı menü bölümü bulundu. "),"Yalnız almak istediğinize basın:"),...liste]:[]),
+      row(el("button",{on:()=>{const x=el("textarea",{rows:10,className:"code",readOnly:true,value:iskelet(ham)});isk.replaceChildren(...fld("iK","Yazısız yapı",x,"Menü yanlış çıkıyorsa bu metni destek için paylaşabilirsiniz. Yazılar ve bağlantılar çıkarılmıştır; yine de göndermeden önce göz atın."),row(el("button",{on(){x.select();toast(document.execCommand("copy")?"Yapı kopyalandı.":"Kopyalanamadı. Metni seçip Ctrl+C yapın.")}},"Yapıyı kopyala")))}},"Menü yanlış mı çıktı?"))].filter(Boolean));
+    if(liste.length){t.value="";kirli=false;toast("Birden fazla menü bulundu. Almak istediğiniz bölümü seçin.")}
+    else{const l=b[0]||hep,c=say(l);t.value=toText(l);kirli=c>0;toast(c?c+" menü adı bulundu. Listeyi kontrol edin.":"Menü adı bulunamadı. Menünün tamamını saran öğeyi kopyalamayı deneyin.")}};
   P(el("h2",{},"Menü ekle"),
-    el("ol",{},el("li",{},"TeraCity'de menü grubunu açın, işlem ekranına girmeyin."),el("li",{},"Menüye sağ tıklayıp “İncele”yi seçin."),
-      el("li",{},"Açılan panelde menünün tamamını saran satıra sağ tıklayın: Kopyala › outerHTML'yi kopyala (Copy › Copy outerHTML)."),el("li",{},"Aşağıya yapıştırıp “Menü adlarını çıkar”a basın.")),
+    el("ol",{},el("li",{},"TeraCity'de menü grubunu açın, işlem ekranına girmeyin."),el("li",{},"Almak istediğiniz menünün üstüne sağ tıklayıp “İncele”yi seçin."),
+      el("li",{},"Açılan panelde fareyi satırların üstünde gezdirin. Sayfada yalnız o menü renklenince satıra sağ tıklayın: Kopyala › outerHTML'yi kopyala (Copy › Copy outerHTML)."),el("li",{},"Aşağıya yapıştırıp “Menü adlarını çıkar”a basın.")),
     el("p",{className:"note"},"Yalnız menü bölümünü kopyalayın. Yapıştırdığınız kod sunucuya gönderilmez; yalnız sağdaki listede kalan adlar kaydedilir."),
-    el("div",{className:"two"},el("div",{},...fld("iH","1. Menünün HTML kodu",h),row(el("button",{className:"p",on(){const r=parseHtml(h.value);t.value=toText(r);let c=0;walk(r,()=>c++);h.value="";kirli=c>0;toast(c?c+" menü adı bulundu. Listeyi kontrol edin.":"Menü adı bulunamadı. Menünün tamamını saran öğeyi kopyalamayı deneyin.")}},"Menü adlarını çıkar"))),
+    el("div",{className:"two"},el("div",{},...fld("iH","1. Menünün HTML kodu",h),row(el("button",{className:"p",on:cikar},"Menü adlarını çıkar")),sec,isk),
       el("div",{},...fld("iT","2. Menü listesini kontrol edin",t),el("p",{className:"mut"},"Alt menüler iki boşluk içeriden başlar. Yanlış satırı düzeltin, kişi adı kaldıysa silin. Listeyi elle de yazabilirsiniz."))),
     ...fld("iS","3. Nereye eklensin?",s),
     row(el("button",{className:"p",on:is(async()=>{const r=parseText(t.value);if(!r.length)return toast("Önce menü listesini doldurun.");
       const [c]=await menuYaz(r,s.value||null);kirli=false;sel=s.value||null;if(sel)pathOf(sel).forEach(n=>open.add(n.id));await yukle();D.nodes.forEach(n=>open.add(n.id));render();sel?showNode():showHome();toast(c?c+" yeni menü eklendi.":"Bu menülerin hepsi haritada zaten vardı.")})},"Haritaya ekle"),el("button",{on:git(()=>sel?showNode():showHome())},"Vazgeç")))}
+function showTopluSil(ust){ // yalnız yönetici; ust yoksa en üst düzey menüler
+  const n=ust?pathOf(ust).pop():null,a=n?n.children:D.nodes,sc=new Set(),b=el("button",{className:"d",disabled:true},"Seçilenleri sil");
+  const yaz=()=>{b.disabled=!sc.size;b.textContent=sc.size?sc.size+" menüyü sil":"Seçilenleri sil"};
+  const kut=a.map(x=>{const c=el("input",{type:"checkbox",onchange(){c.checked?sc.add(x.id):sc.delete(x.id);yaz()}});return[c,x]});
+  b.onclick=async()=>{const ids=new Set();walk(a.filter(x=>sc.has(x.id)),x=>ids.add(x.id));const g=D.guides.filter(x=>ids.has(x.nodeId)).length;
+    if(!confirm(ids.size+" menü"+(g?" ve içlerindeki "+g+" rehber":"")+" silinecek. Bu işlem geri alınamaz ve herkes için geçerli olur. Devam edilsin mi?"))return;
+    b.disabled=true;try{const l=[...sc];for(let i=0;i<l.length;i+=50)await q(db.from("rehber_menuler").delete().in("id",l.slice(i,i+50)));await yenile();toast("Seçilen menüler silindi.")}catch(e){toast(hata(e));yaz()}};
+  P(el("h2",{},n?"“"+n.name+"” altındakileri sil":"Menüleri toplu sil"),el("p",{className:"mut"},"Seçtiğiniz menülerin alt menüleri ve rehberleri de silinir. Önce “Yedek indir” ile yedek alın."),
+    row(el("button",{on(){kut.forEach(([c,x])=>{c.checked=true;sc.add(x.id)});yaz()}},"Hepsini seç"),el("button",{on(){kut.forEach(([c])=>c.checked=false);sc.clear();yaz()}},"Seçimi kaldır")),
+    ...kut.map(([c,x])=>el("label",{className:"chk"},c,x.name+(x.children.length?" ("+say(x.children)+" alt menü)":""))),row(b,el("button",{on:()=>sel?showNode():showHome()},"Vazgeç")))}
 function editScreen(n){
   const h=el("textarea",{rows:11,className:"code",spellcheck:false}),t=el("textarea",{rows:11,className:"code",spellcheck:false,value:scrText(n.screen)});t.oninput=()=>kirli=true;
   P(el("p",{className:"path",style:"margin:0"},pathStr(pathOf(n.id))),el("h2",{},"Ekran alanları"),
@@ -295,7 +379,7 @@ function editScreen(n){
     el("div",{className:"two"},el("div",{},...fld("sH","1. Ekranın HTML kodu",h),row(el("button",{className:"p",on(){const r=parseScreen(h.value);h.value="";if(r.length){t.value=scrText(r);kirli=true}toast(r.length?r.length+" öğe bulundu. Listeyi kontrol edin.":"Alan bulunamadı. Formun tamamını saran öğeyi kopyalayın veya listeyi elle yazın.")}},"Alanları çıkar"))),
       el("div",{},...fld("sT","2. Listeyi kontrol edin",t),el("p",{className:"mut"},"Her satır “Tür: Ad” biçimindedir. Türler: "+Object.keys(TYPES).join(", ")+". Kişisel bilgi kaldıysa silin."))),
     row(el("button",{className:"p",on:is(async()=>{await q(db.from("rehber_menuler").update({ekran:scrParse(t.value)}).eq("id",n.id));kirli=false;await yenile();toast("Ekran alanları kaydedildi.")})},"Kaydet"),el("button",{on:git(showNode)},"Vazgeç")))}
-function showHome(){P(el("h2",{},"Ne yapmak istiyorsunuz?"),el("p",{},D.nodes.length?"Soldan işlemin adını arayın veya menüyü seçin.":RO?"Henüz rehber yayımlanmadı.":"Harita boş. “Menü ekle” ile başlayın veya eski araçtan aldığınız yedeği açın."))}
+function showHome(){P(el("h2",{},"Ne yapmak istiyorsunuz?"),el("p",{},D.nodes.length?"Soldan işlemin adını arayın veya menüyü seçin.":RO?"Henüz rehber yayımlanmadı.":"Harita boş. “Menü ekle” ile başlayın veya eski araçtan aldığınız yedeği açın."),!RO&&YON()&&D.nodes.length?row(el("button",{className:"d",on:()=>showTopluSil()},"Menüleri toplu sil")):null)}
 
 /* ---------- yedek ---------- */
 function yedekAl(){const s=a=>a.map(n=>({id:n.id,name:n.name,screen:n.screen,children:s(n.children)}));
