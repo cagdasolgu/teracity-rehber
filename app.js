@@ -1,6 +1,6 @@
 "use strict";
 const $=id=>document.getElementById(id), AY=window.REHBER_AYAR||{};
-let db=null, BEN=null, RO=true, D={nodes:[],guides:[]}, UYE=[], BIL=[], sel=null, open=new Set(), kirli=false, sonYuk=0;
+let db=null, BEN=null, RO=true, D={nodes:[],guides:[]}, UYE=[], BIL=[], GOR=[], sel=null, open=new Set(), kirli=false, sonYuk=0;
 
 const uid=()=>crypto.randomUUID();
 const fold=s=>s.toLocaleLowerCase("tr").replace(/ı/g,"i").normalize("NFD").replace(/[\u0300-\u036f]/g,"");
@@ -18,7 +18,7 @@ function hata(e){
   if(c==="same_password")return"Yeni parola eskisinden farklı olmalı.";
   if(c==="over_request_rate_limit")return"Çok fazla deneme yapıldı. Birkaç dakika sonra yeniden deneyin.";
   if(c==="23505")return"Aynı yerde bu adda bir menü zaten var.";
-  if(c==="23514")return"Metin izin verilenden uzun veya geçersiz.";
+  if(c==="23514")return"Bilgi izin verilenden büyük veya geçersiz.";
   if(c==="42501")return"Bu işlem için yetkiniz yok.";
   if(/JWT|token/i.test(m))return"Oturumunuzun süresi doldu. Yeniden giriş yapın.";
   if(/fetch|network/i.test(m))return"Sunucuya ulaşılamadı. Bağlantınızı kontrol edip yeniden deneyin.";
@@ -32,17 +32,17 @@ addEventListener("beforeunload",e=>{if(kirli)e.preventDefault()});
 
 async function tum(t,c,sira="id"){const out=[];for(let i=0;;i+=1000){const d=await q(db.from(t).select(c).order(sira).range(i,i+999));out.push(...d);if(d.length<1000)return out}}
 async function yukle(){
-  const [m,y,r,b,u]=await Promise.all([tum("rehber_menuler","id,ust_id,ad,sira,ekran"),tum("rehber_yayinlar","rehber_id,menu_id,baslik,birim,adimlar,sorunlar,tarih","rehber_id"),
-    RO?[]:tum("rehber_rehberler","id,menu_id,baslik,birim,adimlar,sorunlar,durum,surum,guncelleme"),RO?[]:tum("rehber_bildirimler","id,rehber_id,mesaj,tarih,cozuldu"),BEN.rol==="yonetici"?tum("rehber_uyeler","user_id,email,ad,rol,aktif","user_id"):[]]);
+  const [m,y,r,b,u,gr]=await Promise.all([tum("rehber_menuler","id,ust_id,ad,sira,ekran"),tum("rehber_yayinlar","rehber_id,menu_id,baslik,birim,adimlar,sorunlar,tarih","rehber_id"),
+    RO?[]:tum("rehber_rehberler","id,menu_id,baslik,birim,adimlar,sorunlar,durum,surum,guncelleme"),RO?[]:tum("rehber_bildirimler","id,rehber_id,mesaj,tarih,cozuldu"),BEN.rol==="yonetici"?tum("rehber_uyeler","user_id,email,ad,rol,aktif","user_id"):[],tum("rehber_gorseller","id,menu_id,noktalar,onayli,guncelleme")]);
   const mp=new Map(m.map(x=>[x.id,{id:x.id,name:x.ad,screen:x.ekran,sira:x.sira,children:[]}])),top=[];
   for(const x of m)(x.ust_id&&mp.get(x.ust_id)?mp.get(x.ust_id).children:top).push(mp.get(x.id));
   const s=a=>{a.sort((p,q)=>p.sira-q.sira||p.name.localeCompare(q.name,"tr"));a.forEach(n=>s(n.children))};s(top);
   const g=(x,id)=>({id,nodeId:x.menu_id,title:x.baslik,unit:x.birim,steps:x.adimlar,errors:x.sorunlar});
   const pub=new Map(y.map(x=>[x.rehber_id,{...g(x,x.rehber_id),tarih:x.tarih}]));
   D={nodes:top,guides:RO?[...pub.values()]:r.map(x=>({...g(x,x.id),durum:x.durum,surum:x.surum,tarih:x.guncelleme,pub:pub.get(x.id)||null}))};
-  BIL=b.filter(x=>!x.cozuldu);UYE=u;sonYuk=Date.now();
+  BIL=b.filter(x=>!x.cozuldu);UYE=u;GOR=gr;sonYuk=Date.now();
   if(sel&&!pathOf(sel))sel=null;render();
-  const n=D.guides.filter(x=>x.durum==="onayda").length+BIL.length;$("bIs").textContent="Onay ve bildirimler"+(n?" ("+n+")":"")}
+  const n=D.guides.filter(x=>x.durum==="onayda").length+BIL.length+(RO?0:GOR.filter(x=>!x.onayli).length);$("bIs").textContent="Onay ve bildirimler"+(n?" ("+n+")":"")}
 
 /* ---------- HTML -> menü ağacı ---------- */
 const SKIP=/^(SCRIPT|STYLE|SVG|IMG|INPUT|SELECT|TEXTAREA|NOSCRIPT|TEMPLATE|IFRAME|HEAD)$/i;
@@ -182,13 +182,24 @@ function play(n,g){
   const path=pathOf(n.id),scr=n.screen||[],steps=g.steps.split("\n").map(s=>s.trim()).filter(Boolean),hits=steps.map(s=>findItem(s,scr));
   const frames=[...path.map(x=>"Menüden “"+x.name+"” seçeneğine tıklayın."),...steps],M=path.length;
   let i=0,on=true,speed=1,timers=[],pos=[300,200];
+  // Gerçek ekran görüntüsü varsa kullanılır: menü adımları üst menülerin veya ana ekranın görüntüsünde aranır.
+  const nokta=(gs,ad,tam)=>{for(const g of gs){let j;if(tam){j=g.noktalar.findIndex(x=>fold(x.n)===fold(ad))}else j=findItem(ad,g.noktalar);if(j>=0)return{g,j}}return null};
+  const kg=GOR.filter(g=>g.menu_id===n.id),ust=[...path.slice().reverse().flatMap(x=>GOR.filter(g=>g.menu_id===x.id)),...GOR.filter(g=>!g.menu_id)];
+  const kare=path.map(x=>nokta(ust,x.name,true));let sonG=kg[0]||null;
+  steps.forEach(t=>{const k=nokta(sonG?[sonG,...kg.filter(g=>g!==sonG)]:[],t);if(k)sonG=k.g;kare.push(k||(sonG?{g:sonG,j:-1}:null))});
+  const im=el("img",{alt:""}),ig=el("div",{className:"ig",hidden:true},im);
   const wm=el("div",{className:"wm"}),ws=el("div",{className:"ws"}),cur=el("div",{id:"cur"});
   cur.innerHTML='<svg viewBox="0 0 26 26" width="26" height="26" aria-hidden="true"><path d="M1 1v19l5-4.6 3.4 7.6 3.6-1.6-3.4-7.4H17z" fill="#17231f" stroke="#fff" stroke-width="1.6"/></svg>';
-  const win=el("div",{className:"win","aria-hidden":"true"},el("div",{className:"bar"},"Temsilî ekran, gerçek veri içermez"),el("div",{className:"wb"},wm,ws),cur);
+  const win=el("div",{className:"win","aria-hidden":"true"},el("div",{className:"bar"},kare.some(Boolean)?"TeraCity ekranı, kişisel bilgiler kapatılmıştır":"Temsilî ekran, gerçek veri içermez"),el("div",{className:"wb"},wm,ws),ig,cur);
   const cap=el("div",{className:"cap","aria-live":"polite"}),bp=el("button",{className:"p",on(){if(i===frames.length-1&&!on){i=0;on=true}else on=!on;run()}});
   const sp=el("select",{"aria-label":"Hız",style:"width:auto",onchange(){speed=+sp.value}});for(const [v,t] of [[.6,"Yavaş"],[1,"Normal"],[1.6,"Hızlı"]])sp.append(el("option",{value:v},t));sp.value="1";
   const later=(f,ms)=>timers.push(setTimeout(f,ms/speed)),clear=()=>{timers.forEach(clearTimeout);timers=[]};
   const draw=done=>{ // done: tamamlanan adım sayısı
+    const kr=kare[i];ig.hidden=!kr;wm.parentElement.hidden=!!kr;
+    if(kr){const v=onbellek.get(kr.g.id+kr.g.guncelleme);if(im.src!==v)im.src=v;ig.querySelectorAll(".nk").forEach(x=>x.remove());let t=null;
+      kr.g.noktalar.forEach((x,j)=>{const once=kare.slice(M,Math.max(M,done)).some(y=>y&&y.g===kr.g&&y.j===j),bu=j===kr.j;if(!once&&!bu)return;const dolu=once||(bu&&done>i);
+        const e=el("div",{className:"nk"+(dolu&&/[fl]/.test(x.t)?" dolu":"")},dolu?(x.t==="f"?"Örnek":x.t==="l"?"Seçildi":x.t==="c"?"✓":""):"");e.style.cssText="left:"+x.x*100+"%;top:"+x.y*100+"%;width:"+x.w*100+"%;height:"+x.h*100+"%";ig.append(e);if(bu)t=e});
+      return t}
     const k=Math.min(done,M);let tgt=null;wm.replaceChildren();ws.replaceChildren();
     const lvl=(a,d)=>{const at=a.indexOf(path[d]);const st=Math.max(0,Math.min(at-2,a.length-5));a.slice(st,st+5).forEach(x=>{const hit=x===path[d],e=el("div",{style:"margin-left:"+Math.min(d,5)*12+"px"},(x.children.length?(hit&&k>d?"▾ ":"▸ "):"")+x.name);wm.append(e);if(hit){if(k>d)e.className="done";if(i===d)tgt=e;if(k>d&&d+1<M)lvl(x.children,d+1)}})};
     lvl(D.nodes,0);
@@ -209,10 +220,13 @@ function play(n,g){
     later(()=>{if(t){draw(i+1);cur.className="hit"}},1000);
     if(on)later(()=>{if(i<frames.length-1){i++;run()}else{on=false;bp.textContent="Baştan oynat"}},Math.max(2300,1200+frames[i].length*55))};
   const jump=d=>{on=false;i=Math.max(0,Math.min(frames.length-1,i+d));run()};
-  const miss=RO||!scr.length?[]:steps.filter((s,j)=>hits[j]<0);
+  const miss=RO||(!scr.length&&!kg.length)?[]:steps.filter((s,j)=>{const k=kare[M+j];return k?k.j<0:hits[j]<0});
   P(el("h2",{},g.title),win,cap,el("div",{className:"row",style:"align-items:center"},el("button",{on:()=>jump(-1)},"Önceki"),bp,el("button",{on:()=>jump(1)},"Sonraki"),sp,el("button",{on:showNode},"Rehbere dön")),
     miss.length?el("p",{className:"note"},"İmleç şu adımlarda bir yere gitmez, çünkü adımda ekrandaki bir alanın adı geçmiyor: "+miss.join(" / ")):null);
-  stopPlay=clear;run()}
+  stopPlay=()=>{bitti=true;clear()};let bitti=false;
+  const lazim=[...new Set(kare.filter(Boolean).map(k=>k.g))];if(!lazim.length)return run();
+  cap.textContent="Ekran görüntüsü yükleniyor…";
+  Promise.all(lazim.map(async g=>{const v=await gorselAl(g),x=new Image();x.src=v;await x.decode()})).then(()=>{if(!bitti)run()}).catch(e=>{if(!bitti){kare.fill(null);toast("Ekran görüntüsü yüklenemedi, temsilî ekran gösteriliyor.");run()}})}
 
 /* ---------- ağaç ---------- */
 function walk(a,f,p=[]){for(const n of a){const q=[...p,n];f(n,q);walk(n.children,f,q)}}
@@ -261,7 +275,9 @@ function showNode(){
       !RO&&YON()?el("button",{className:"d",on:is(async()=>{if(!confirm("“"+g.title+"” rehberi silinsin mi?"))return;await q(db.from("rehber_rehberler").delete().eq("id",g.id));await yenile();toast("Rehber silindi.")})},"Sil"):null)));
   P(el("p",{className:"path",style:"margin:0"},pathStr(p)),el("h2",{},n.name),
     ...(gs.length?gs:[el("p",{className:"mut"},n.children.length?"Bu bir menü grubu. İşlemler alt menülerinde.":RO?"Bu ekran için henüz rehber yayımlanmadı.":"Bu ekran için henüz rehber yazılmadı.")]),
+    ...gorselKart(n.id),
     row(RO?null:el("button",{className:"p",on:()=>editGuide(n)},"Rehber ekle"),gs.length?el("button",{on:()=>print()},"Yazdır"):null,
+      RO?null:el("button",{on:()=>editGorsel(n)},"Ekran görüntüsü ekle"),
       RO?null:el("button",{on:()=>editScreen(n)},n.screen.length?"Ekran alanlarını düzenle":"Ekran alanlarını ekle"),
       RO?null:el("button",{on:()=>showImport(n.id)},"Altına menü ekle"),
       RO?null:el("button",{on:is(async()=>{const s=prompt("Menünün yeni adı:",n.name);if(s&&s.trim()&&s.trim()!==n.name){await q(db.from("rehber_menuler").update({ad:s.trim()}).eq("id",n.id));await yenile()}})},"Adını değiştir"),
@@ -307,6 +323,7 @@ function showIsler(){
   const ac=id=>git(()=>{const g=D.guides.find(x=>x.id===id);if(!g)return;sel=g.nodeId;pathOf(sel).forEach(x=>open.add(x.id));render();showNode()}),
     yer=g=>{const p=pathOf(g.nodeId);return p?pathStr(p):""},o=D.guides.filter(g=>g.durum==="onayda");
   P(el("h2",{},"Onay bekleyen rehberler"),...(o.length?o.map(g=>el("div",{className:"g"},el("strong",{},g.title),el("div",{className:"mut"},yer(g)),row(el("button",{on:ac(g.id)},"Aç ve incele")))):[el("p",{className:"mut"},"Onay bekleyen rehber yok.")]),
+    el("h2",{style:"margin-top:32px"},"Onay bekleyen ekran görüntüleri"),...(GOR.some(x=>!x.onayli)?GOR.filter(x=>!x.onayli).map(x=>{const p=x.menu_id?pathOf(x.menu_id):null;return el("div",{className:"g"},el("strong",{},p?pathStr(p):"TeraCity ana ekranı"),row(el("button",{on:()=>{if(p){sel=x.menu_id;render();showNode()}else{sel=null;render();showHome()}}},"Aç ve incele")))}):[el("p",{className:"mut"},"Onay bekleyen görüntü yok.")]),
     el("h2",{style:"margin-top:32px"},"Hata bildirimleri"),...(BIL.length?BIL.map(b=>{const g=D.guides.find(x=>x.id===b.rehber_id)||{title:"",nodeId:""};return el("div",{className:"g"},el("strong",{},g.title),el("div",{className:"mut"},yer(g)+" · "+tarih(b.tarih)),el("p",{},b.mesaj),
       row(el("button",{on:ac(b.rehber_id)},"Rehberi aç"),el("button",{on:is(async()=>{await q(db.from("rehber_bildirimler").update({cozuldu:true}).eq("id",b.id));await yukle();showIsler()})},"Çözüldü")))}):[el("p",{className:"mut"},"Açık bildirim yok.")]))}
 
@@ -379,7 +396,60 @@ function editScreen(n){
     el("div",{className:"two"},el("div",{},...fld("sH","1. Ekranın HTML kodu",h),row(el("button",{className:"p",on(){const r=parseScreen(h.value);h.value="";if(r.length){t.value=scrText(r);kirli=true}toast(r.length?r.length+" öğe bulundu. Listeyi kontrol edin.":"Alan bulunamadı. Formun tamamını saran öğeyi kopyalayın veya listeyi elle yazın.")}},"Alanları çıkar"))),
       el("div",{},...fld("sT","2. Listeyi kontrol edin",t),el("p",{className:"mut"},"Her satır “Tür: Ad” biçimindedir. Türler: "+Object.keys(TYPES).join(", ")+". Kişisel bilgi kaldıysa silin."))),
     row(el("button",{className:"p",on:is(async()=>{await q(db.from("rehber_menuler").update({ekran:scrParse(t.value)}).eq("id",n.id));kirli=false;await yenile();toast("Ekran alanları kaydedildi.")})},"Kaydet"),el("button",{on:git(showNode)},"Vazgeç")))}
-function showHome(){P(el("h2",{},"Ne yapmak istiyorsunuz?"),el("p",{},D.nodes.length?"Soldan işlemin adını arayın veya menüyü seçin.":RO?"Henüz rehber yayımlanmadı.":"Harita boş. “Menü ekle” ile başlayın veya eski araçtan aldığınız yedeği açın."),!RO&&YON()&&D.nodes.length?row(el("button",{className:"d",on:()=>showTopluSil()},"Menüleri toplu sil")):null)}
+function showHome(){P(el("h2",{},"Ne yapmak istiyorsunuz?"),el("p",{},D.nodes.length?"Soldan işlemin adını arayın veya menüyü seçin.":RO?"Henüz rehber yayımlanmadı.":"Harita boş. “Menü ekle” ile başlayın veya eski araçtan aldığınız yedeği açın."),!RO&&YON()&&D.nodes.length?row(el("button",{className:"d",on:()=>showTopluSil()},"Menüleri toplu sil")):null,
+    ...(RO?[]:[el("h2",{style:"margin-top:32px"},"TeraCity ana ekranı"),el("p",{className:"mut"},"Ana menünün göründüğü ekran görüntüsü. Menü adlarını işaretlerseniz imleç bütün rehberlerde menüye buradan girer."),...gorselKart(null),row(el("button",{on:()=>editGorsel(null)},"Ana ekran görüntüsü ekle"))]))}
+
+/* ---------- ekran görüntüleri ---------- */
+const onbellek=new Map(), NT={f:"Alan",l:"Liste",c:"Kutu",b:"Düğme",t:"Sekme",m:"Menü"};
+async function gorselAl(g){const k=g.id+g.guncelleme;if(!onbellek.has(k))onbellek.set(k,(await q(db.from("rehber_gorseller").select("veri").eq("id",g.id).single())).veri);return onbellek.get(k)}
+function gorselKart(menuId){
+  return GOR.filter(g=>g.menu_id===menuId).map(g=>{const im=el("img",{alt:"Ekran görüntüsü",className:"kg"});gorselAl(g).then(v=>im.src=v).catch(()=>im.alt="Görüntü yüklenemedi");
+    const n=menuId?pathOf(menuId).pop():null,don=()=>menuId?showNode():showHome();
+    return el("figure",{className:"g",style:"margin:16px 0 0"},RO?null:el("p",{className:"mut"},el("span",{className:"dr "+(g.onayli?"yayinda":"onayda")},g.onayli?"Personel görüyor":"Onay bekliyor")," "+g.noktalar.length+" işaretli yer"),im,
+      RO?null:row(el("button",{on:is(()=>editGorsel(n,g))},"Görüntüyü düzenle"),
+        YON()&&!g.onayli?el("button",{on:is(async()=>{if(!confirm("Görüntüde kişi adı, T.C. kimlik no, adres, sicil veya borç bilgisi kalmadığını kontrol ettiniz mi?"))return;await q(db.from("rehber_gorseller").update({onayli:true}).eq("id",g.id));await yukle();don();toast("Görüntü onaylandı.")})},"Onayla"):null,
+        el("button",{className:"d",on:is(async()=>{if(!confirm("Bu ekran görüntüsü silinsin mi?"))return;await q(db.from("rehber_gorseller").delete().eq("id",g.id));await yukle();don();toast("Görüntü silindi.")})},"Görüntüyü sil")))})}
+async function editGorsel(n,g){
+  const cv=el("canvas",{className:"cv"}),cx=cv.getContext("2d"),kap=el("div",{className:"cvk",hidden:true},cv),liste=el("div"),ar=el("div",{className:"row",hidden:true}),onay=el("input",{type:"checkbox"}),dos=el("input",{type:"file",accept:"image/png,image/jpeg,image/webp",hidden:true});
+  let nk=g?g.noktalar.map(x=>({...x})):[],arac="kapat",geri=[],bas=null,var_=false;
+  const adlar=el("datalist",{id:"ekAd"}),oner=n?[...n.screen,...n.children.map(c=>({t:"m",n:c.name}))]:D.nodes.map(c=>({t:"m",n:c.name}));for(const x of oner)adlar.append(el("option",{value:x.n}));
+  const kutular=()=>{kap.querySelectorAll(".nk").forEach(x=>x.remove());nk.forEach((x,i)=>{const e=el("div",{className:"nk ed2"},String(i+1));e.style.cssText="left:"+x.x*100+"%;top:"+x.y*100+"%;width:"+x.w*100+"%;height:"+x.h*100+"%";kap.append(e)})};
+  const ciz=()=>{kutular();liste.replaceChildren(...nk.map((x,i)=>{const a=el("input",{value:x.n,maxLength:60,placeholder:"Ekrandaki adı",oninput(){x.n=a.value;const o=oner.find(y=>y.n===a.value);if(o&&NT[o.t]){x.t=o.t;t.value=o.t}kirli=true}}),t=el("select",{onchange(){x.t=t.value;kirli=true}});a.setAttribute("list","ekAd");a.setAttribute("aria-label",(i+1)+". yerin adı");t.setAttribute("aria-label",(i+1)+". yerin türü");
+      for(const k in NT)t.append(el("option",{value:k},NT[k]));t.value=x.t;return el("div",{className:"nl"},el("strong",{},(i+1)+"."),a,t,el("button",{className:"d",on(){nk.splice(i,1);kirli=true;ciz()}},"Sil"))}))};
+  const sakla=()=>{geri.push([cx.getImageData(0,0,cv.width,cv.height),nk.map(x=>({...x}))]);if(geri.length>15)geri.shift()};
+  const yukleG=async src=>{const im=new Image();im.src=src;await im.decode();const o=Math.min(1,1500/im.naturalWidth,1500/im.naturalHeight);cv.width=Math.round(im.naturalWidth*o);cv.height=Math.round(im.naturalHeight*o);cx.imageSmoothingQuality="high";cx.drawImage(im,0,0,cv.width,cv.height);geri=[];var_=true;kap.hidden=ar.hidden=son.hidden=false;ciz()};
+  const dosya=async f=>{if(!f||!/^image\/(png|jpeg|webp)$/.test(f.type))return toast("PNG, JPG veya WEBP biçiminde bir görüntü seçin.");const u=URL.createObjectURL(f);try{nk=[];await yukleG(u);onay.checked=false;kirli=true;toast("Görüntü alındı. Önce kişisel bilgilerin üstünü kapatın.")}catch(e){toast("Görüntü açılamadı.")}finally{URL.revokeObjectURL(u)}};
+  dos.onchange=()=>{dosya(dos.files[0]);dos.value=""};
+  const yer=e=>{const r=cv.getBoundingClientRect(),s=v=>Math.max(0,Math.min(1,v));return[s((e.clientX-r.left)/r.width),s((e.clientY-r.top)/r.height)]};
+  const sec=el("div",{className:"secim",hidden:true});kap.append(sec);
+  const kare=e=>{const [x,y]=yer(e);return{x:Math.min(x,bas[0]),y:Math.min(y,bas[1]),w:Math.abs(x-bas[0]),h:Math.abs(y-bas[1])}};
+  cv.onpointerdown=e=>{bas=yer(e);cv.setPointerCapture(e.pointerId);e.preventDefault()};
+  cv.onpointermove=e=>{if(!bas)return;const k=kare(e);sec.hidden=false;sec.style.cssText="left:"+k.x*100+"%;top:"+k.y*100+"%;width:"+k.w*100+"%;height:"+k.h*100+"%"};
+  cv.onpointercancel=()=>{bas=null;sec.hidden=true};
+  cv.onpointerup=e=>{if(!bas)return;const k=kare(e);bas=null;sec.hidden=true;if(k.w*cv.width<6||k.h*cv.height<6)return;sakla();kirli=true;
+    const X=Math.floor(k.x*cv.width),Y=Math.floor(k.y*cv.height),W=Math.ceil(k.w*cv.width),H=Math.ceil(k.h*cv.height);
+    if(arac==="kapat"){cx.fillStyle="#5b6662";cx.fillRect(X,Y,W,H);onay.checked=false}
+    else if(arac==="kirp"){if(W<100||H<60){geri.pop();return toast("Kırpılan alan çok küçük.")}const d=cx.getImageData(X,Y,W,H),ew=cv.width,eh=cv.height;cv.width=W;cv.height=H;cx.putImageData(d,0,0);nk=nk.map(p=>({...p,x:(p.x*ew-X)/W,y:(p.y*eh-Y)/H,w:p.w*ew/W,h:p.h*eh/H})).filter(p=>p.x>=0&&p.y>=0&&p.x+p.w<=1.001&&p.y+p.h<=1.001)}
+    else nk.push({t:n?"b":"m",n:"",...k});
+    ciz();if(arac==="isaret")liste.lastElementChild.querySelector("input").focus()};
+  const at=(k,ad)=>{const b=el("button",{"aria-pressed":String(arac===k),className:"at",on(){arac=k;ar.querySelectorAll(".at").forEach(x=>x.setAttribute("aria-pressed",String(x===b)))}},ad);return b};
+  ar.append(at("kapat","Bilgiyi kapat"),at("isaret","Yer işaretle"),at("kirp","Kırp"),el("button",{on(){const x=geri.pop();if(!x)return toast("Geri alınacak işlem yok.");cv.width=x[0].width;cv.height=x[0].height;cx.putImageData(x[0],0,0);nk=x[1];ciz()}},"Geri al"));
+  const kaydet=is(async()=>{
+    if(!var_)return toast("Önce ekran görüntüsünü ekleyin.");if(nk.some(x=>!x.n.trim()))return toast("İşaretlediğiniz her yere ekrandaki adını yazın.");
+    if(!onay.checked)return toast("Kişisel bilgi kalmadığını kontrol edip kutuyu işaretleyin.");
+    let v="";for(const [t,k] of [["webp",.85],["webp",.7],["webp",.5],["jpeg",.7],["jpeg",.45]]){v=cv.toDataURL("image/"+t,k);if(v.startsWith("data:image/"+t)&&v.length<980000)break;v=""}if(!v)return toast("Görüntü çok büyük. Gereksiz bölümleri kırpıp yeniden deneyin.");
+    const o=z=>Math.round(z*1e4)/1e4,x={veri:v,noktalar:nk.map(p=>({t:p.t,n:mask(p.n.trim()),x:o(p.x),y:o(p.y),w:o(p.w),h:o(p.h)})),onayli:YON()};
+    if(g)await q(db.from("rehber_gorseller").update(x).eq("id",g.id));else await q(db.from("rehber_gorseller").insert({...x,menu_id:n?n.id:null}));
+    kirli=false;await yukle();n?showNode():showHome();toast(YON()?"Ekran görüntüsü kaydedildi.":"Ekran görüntüsü yöneticinin onayına gönderildi.")});
+  const son=el("div",{hidden:true},el("h3",{},"İşaretli yerler"),el("p",{className:"mut"},"“Yer işaretle” ile düğme ve alanların çevresini çizin, ekrandaki adını yazın. Rehber adımında bu ad geçince imleç oraya gider."),liste,adlar,
+    el("label",{className:"chk",style:"margin-top:18px"},onay,"Görüntüde kişi adı, T.C. kimlik no, adres, sicil veya borç bilgisi kalmadığını kontrol ettim."),row(el("button",{className:"p",on:kaydet},"Görüntüyü kaydet")));
+  P(el("h2",{},n?"Ekran görüntüsü: "+n.name:"TeraCity ana ekran görüntüsü"),
+    el("ol",{},el("li",{},"TeraCity'de ekranı mümkünse boşken açın."),el("li",{},"Windows + Shift + S ile ekranı seçin."),el("li",{},"Bu sayfaya dönüp Ctrl + V'ye basın.")),
+    el("p",{className:"note"},"Kapattığınız yerler tarayıcınızda silinir; sunucuya yalnız kapatılmış görüntü gider. Yöneticinin onayına kadar okuyucular göremez."),
+    row(el("button",{on:()=>dos.click()},"Dosyadan seç"),dos,el("button",{on:git(()=>n?showNode():showHome())},"Vazgeç")),ar,kap,son);
+  const yap=e=>{const f=[...(e.clipboardData?e.clipboardData.items:[])].find(x=>x.kind==="file"&&x.type.startsWith("image/"));if(f){e.preventDefault();if(var_&&!confirm("Yeni görüntü şu ankinin yerine geçsin mi?"))return;dosya(f.getAsFile())}};
+  document.addEventListener("paste",yap);stopPlay=()=>document.removeEventListener("paste",yap);
+  if(g)await yukleG(await gorselAl(g))}
 
 /* ---------- yedek ---------- */
 function yedekAl(){const s=a=>a.map(n=>({id:n.id,name:n.name,screen:n.screen,children:s(n.children)}));
